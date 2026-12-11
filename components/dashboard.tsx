@@ -21,6 +21,7 @@ const OUTLET_OPTIONS = ["ON", "HE", "FS", "BF", "HF"] as const;
 
 type ModalMode = "add" | "edit";
 type FilterValue = "all" | TicketStatus;
+type OutletFilterValue = "all" | (typeof OUTLET_OPTIONS)[number];
 
 function loadStoredTickets() {
   if (typeof window === "undefined") return [];
@@ -101,12 +102,14 @@ export function Dashboard() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [activeFilter, setActiveFilter] = useState<FilterValue>("all");
+  const [activeOutlet, setActiveOutlet] = useState<OutletFilterValue>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showAllCars, setShowAllCars] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("number");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [modalMode, setModalMode] = useState<ModalMode>("add");
   const [modalOpen, setModalOpen] = useState(false);
+  const [showCarPicker, setShowCarPicker] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [editSearch, setEditSearch] = useState("");
   const [message, setMessage] = useState("");
@@ -114,7 +117,9 @@ export function Dashboard() {
   const [formError, setFormError] = useState("");
   const [form, setForm] = useState({ number: "", guestName: "", outlet: "ON", parkedBy: "" });
   const [outletOpen, setOutletOpen] = useState(false);
+  const [outletFilterOpen, setOutletFilterOpen] = useState(false);
   const outletSelectRef = useRef<HTMLDivElement>(null);
+  const outletFilterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setTickets(loadStoredTickets());
@@ -149,25 +154,25 @@ export function Dashboard() {
   }, [displayedTickets, searchQuery]);
 
   const visibleTickets = useMemo(
-    () => (activeFilter === "all" ? searchFilteredTickets : searchFilteredTickets.filter((ticket) => ticket.status === activeFilter)),
-    [activeFilter, searchFilteredTickets]
+    () => searchFilteredTickets.filter((ticket) => {
+      const matchesStatus = activeFilter === "all" || ticket.status === activeFilter;
+      const matchesOutlet = activeOutlet === "all" || ticket.outlet === activeOutlet;
+      return matchesStatus && matchesOutlet;
+    }),
+    [activeFilter, activeOutlet, searchFilteredTickets]
   );
 
   const groupedTickets = useMemo(() => {
+    const outletFilteredTickets = activeOutlet === "all"
+      ? searchFilteredTickets
+      : searchFilteredTickets.filter((ticket) => ticket.outlet === activeOutlet);
+
     return {
-      parked: searchFilteredTickets.filter((ticket) => ticket.status === "parked"),
-      transit: searchFilteredTickets.filter((ticket) => ticket.status === "transit"),
-      completed: searchFilteredTickets.filter((ticket) => ticket.status === "completed"),
+      parked: outletFilteredTickets.filter((ticket) => ticket.status === "parked"),
+      transit: outletFilteredTickets.filter((ticket) => ticket.status === "transit"),
+      completed: outletFilteredTickets.filter((ticket) => ticket.status === "completed"),
     };
-  }, [searchFilteredTickets]);
-
-  useEffect(() => {
-    if (!modalOpen || modalMode !== "edit") return;
-
-    if (!selectedTicketId && sortedTickets.length > 0) {
-      setSelectedTicketId(sortedTickets[0].id);
-    }
-  }, [modalMode, modalOpen, selectedTicketId, sortedTickets]);
+  }, [activeOutlet, searchFilteredTickets]);
 
   useEffect(() => {
     if (!modalOpen || modalMode !== "edit" || !selectedTicketId) return;
@@ -192,11 +197,28 @@ export function Dashboard() {
       if (!outletSelectRef.current?.contains(event.target as Node)) {
         setOutletOpen(false);
       }
+
+      if (!outletFilterRef.current?.contains(event.target as Node)) {
+        setOutletFilterOpen(false);
+      }
     }
 
     document.addEventListener("mousedown", closeOutletMenu);
     return () => document.removeEventListener("mousedown", closeOutletMenu);
   }, []);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        closeModal();
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [modalOpen]);
 
   function flash(text: string, tone: "info" | "success" | "error" = "info") {
     setMessage(text);
@@ -209,6 +231,7 @@ export function Dashboard() {
 
   function openAddModal() {
     setModalMode("add");
+    setShowCarPicker(false);
     setSelectedTicketId(null);
     setEditSearch("");
     setFormError("");
@@ -219,15 +242,17 @@ export function Dashboard() {
 
   function openEditModal() {
     setModalMode("edit");
+    setShowCarPicker(true);
     setEditSearch("");
     setFormError("");
     setOutletOpen(false);
-    setSelectedTicketId(sortedTickets[0]?.id ?? null);
+    setSelectedTicketId(null);
     setModalOpen(true);
   }
 
   function closeModal() {
     setModalOpen(false);
+    setShowCarPicker(false);
     setEditSearch("");
     setFormError("");
     setOutletOpen(false);
@@ -236,6 +261,7 @@ export function Dashboard() {
 
   function openTicket(ticketId: string) {
     setModalMode("edit");
+    setShowCarPicker(false);
     setFormError("");
     setOutletOpen(false);
     setSelectedTicketId(ticketId);
@@ -463,7 +489,7 @@ export function Dashboard() {
           <details
             className="status-group"
             key={section.key}
-            open={section.tickets.length > 0}
+            open={ true }
           >
             <summary>
               <div className="summary-left">
@@ -552,6 +578,39 @@ export function Dashboard() {
             </button>
           ))}
         </div>
+        <div className="outlet-filter" ref={outletFilterRef}>
+          <div className="outlet-select">
+            <button
+              className={`outlet-select-trigger ${outletFilterOpen ? "outlet-select-trigger-open" : ""}`}
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={outletFilterOpen}
+              onClick={() => setOutletFilterOpen((open) => !open)}
+            >
+              <span>{activeOutlet === "all" ? "All outlets" : activeOutlet}</span>
+              <span className="outlet-select-arrow" aria-hidden="true" />
+            </button>
+            {outletFilterOpen ? (
+              <div className="outlet-select-menu" role="listbox" aria-label="Filter by outlet">
+                {(["all", ...OUTLET_OPTIONS] as OutletFilterValue[]).map((outlet) => (
+                  <button
+                    key={outlet}
+                    className={`outlet-select-option ${activeOutlet === outlet ? "outlet-select-option-active" : ""}`}
+                    type="button"
+                    role="option"
+                    aria-selected={activeOutlet === outlet}
+                    onClick={() => {
+                      setActiveOutlet(outlet);
+                      setOutletFilterOpen(false);
+                    }}
+                  >
+                    {outlet === "all" ? "All outlets" : outlet}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
         <label className="ticket-search">
           <span className="visually-hidden">Search tickets</span>
           <input
@@ -597,15 +656,18 @@ export function Dashboard() {
         <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" onClick={closeModal}>
           <div className="modal-panel" onClick={(event) => event.stopPropagation()}>
             <div className="modal-header">
-              <h2 id="modalTitle">{modalMode === "add" ? "Add Car" : "Edit Current Car"}</h2>
+              <h2 id="modalTitle">
+                {modalMode === "add" ? "Add Car" : showCarPicker ? "Select Current Car" : "Edit Current Car"}
+              </h2>
               <button className="delete-button" type="button" onClick={closeModal} aria-label="Close modal">
                 <img src="/valet-stand/icons/x-icon.svg" alt="" aria-hidden="true" />
               </button>
             </div>
 
             <div className="modal-body">
-              <section className="modal-section">
-                <form className="form-grid" onSubmit={handleSubmit}>
+              {modalMode === "add" || !showCarPicker ? (
+                <section className="modal-section">
+                  <form className="form-grid" onSubmit={handleSubmit}>
                   <div className="field">
                     <label htmlFor="ticketNumber">Ticket number *</label>
                     <input
@@ -699,10 +761,11 @@ export function Dashboard() {
                       {modalMode === "add" ? "Save Car" : "Update Car"}
                     </button>
                   </div>
-                </form>
-              </section>
+                  </form>
+                </section>
+              ) : null}
 
-              {modalMode === "edit" ? (
+              {modalMode === "edit" && showCarPicker ? (
                 <section className="modal-section">
                   <div className="section-title">Find current car</div>
                   <input
@@ -729,6 +792,7 @@ export function Dashboard() {
                           type="button"
                           onClick={() => {
                             setSelectedTicketId(ticket.id);
+                            setShowCarPicker(false);
                             setFormError("");
                             setForm({ number: ticket.number, guestName: ticket.guestName, outlet: ticket.outlet || "ON", parkedBy: ticket.parkedBy });
                             flash(`Editing ticket ${ticket.number}.`, "success");
